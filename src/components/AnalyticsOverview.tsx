@@ -810,6 +810,7 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       {/* ========================================================================= */}
       <PillarPerformanceRadarChart
         initiatives={initiatives}
+        auditList={auditList}
         healthDiagnostics={pillarHealthDiagnostics}
         onNavigatePillar={onNavigate}
         onNavigateInitiatives={() => onNavigate('initiatives-dashboard')}

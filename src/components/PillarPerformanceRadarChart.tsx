@@ -18,9 +18,11 @@ import {
   CheckCircle2,
   AlertTriangle,
   AlertOctagon,
-  Compass
+  Compass,
+  ClipboardCheck,
+  Layers
 } from 'lucide-react';
-import { FacilitatorInitiative, Pillar4B } from '../types';
+import { FacilitatorInitiative, Pillar4B, ShariaAuditItem } from '../types';
 import {
   PillarHealthDiagnostic,
   getPillarHealthBadgeStyles
@@ -28,6 +30,7 @@ import {
 
 interface PillarPerformanceRadarChartProps {
   initiatives: FacilitatorInitiative[];
+  auditList?: ShariaAuditItem[];
   healthDiagnostics?: PillarHealthDiagnostic[];
   onNavigatePillar?: (viewId: string) => void;
   onNavigateInitiatives?: () => void;
@@ -84,6 +87,7 @@ const PILLARS_META: {
 
 export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartProps> = ({
   initiatives = [],
+  auditList = [],
   healthDiagnostics = [],
   onNavigatePillar,
   onNavigateInitiatives
@@ -93,6 +97,9 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
 
   const pillarStats = useMemo(() => {
     const totalCount = initiatives.length;
+    const totalAuditsVerified = auditList.filter(
+      (a) => a.complianceStatus === 'Lolos Kaffah'
+    ).length;
 
     return PILLARS_META.map((meta) => {
       const items = initiatives.filter((i) => i.pillar === meta.key);
@@ -112,6 +119,20 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
       const sharePct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
       const targetCoverage = Math.min(100, Math.round((count / meta.targetCount) * 100));
 
+      // Audit / verification completion rate per pillar (synced with Pillar Health diagnostics)
+      const diag = healthDiagnostics.find((h) => h.pillar === meta.key);
+      const auditTarget = diag ? diag.auditTarget : 6;
+      const auditCount = diag ? diag.auditCount : auditList.length;
+      const pendingAuditRevisions = diag ? diag.pendingAuditRevisions : 0;
+      const auditCompletedCount = Math.max(0, auditCount - pendingAuditRevisions);
+      const auditCompletionRate =
+        auditTarget > 0
+          ? Math.min(100, Math.round((auditCompletedCount / auditTarget) * 100))
+          : totalAuditsVerified > 0
+          ? 100
+          : 0;
+      const auditMetricLabel = diag ? diag.auditMetricLabel : 'Audit & Verifikasi';
+
       // Composite health score (0-100): 40% target coverage + 40% avg progress + 20% completion rate, minus delay penalty
       const rawHealth =
         targetCoverage * 0.4 + avgProgress * 0.4 + completionRate * 0.2 - delayed * 8;
@@ -127,10 +148,18 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
         completionRate,
         sharePct,
         targetCoverage,
-        healthScore
+        healthScore,
+        auditTarget,
+        auditCount,
+        auditCompletedCount,
+        pendingAuditRevisions,
+        auditCompletionRate,
+        auditMetricLabel,
+        healthSeverity: diag?.severity || 'healthy',
+        healthShortLabel: diag?.shortLabel || 'Sehat'
       };
     });
-  }, [initiatives]);
+  }, [initiatives, auditList, healthDiagnostics]);
 
   const maxInitiativeCount = useMemo(() => {
     const maxActual = Math.max(...pillarStats.map((p) => p.count), 0);
@@ -140,6 +169,7 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
   const radarData = useMemo(() => {
     return pillarStats.map((stat) => ({
       pillar: stat.label,
+      pillarKey: stat.key,
       count: stat.count,
       targetCount: stat.targetCount,
       avgProgress: stat.avgProgress,
@@ -150,7 +180,16 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
       completed: stat.completed,
       active: stat.active,
       delayed: stat.delayed,
-      color: stat.color
+      color: stat.color,
+      icon: stat.icon,
+      auditTarget: stat.auditTarget,
+      auditCount: stat.auditCount,
+      auditCompletedCount: stat.auditCompletedCount,
+      pendingAuditRevisions: stat.pendingAuditRevisions,
+      auditCompletionRate: stat.auditCompletionRate,
+      auditMetricLabel: stat.auditMetricLabel,
+      healthSeverity: stat.healthSeverity,
+      healthShortLabel: stat.healthShortLabel
     }));
   }, [pillarStats]);
 
@@ -194,36 +233,111 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
     const point = payload[0]?.payload;
     if (!point) return null;
 
+    const PillarIcon = point.icon || Compass;
+    const badgeStyles = getPillarHealthBadgeStyles(point.healthSeverity || 'healthy');
+    const initiativeProgressPct = Math.min(
+      100,
+      Math.round((point.count / Math.max(1, point.targetCount)) * 100)
+    );
+
     return (
-      <div className="bg-[#FAF8F2] border border-[#DCD7C9] rounded-xl p-3.5 shadow-lg text-xs min-w-[220px] space-y-2.5">
-        <div className="flex items-center justify-between border-b border-[#DCD7C9] pb-2">
-          <span className="font-bold text-[#2C3333] text-sm">{point.pillar}</span>
-          <span className="text-[11px] font-semibold text-[#596565] tabular-nums">
-            {point.sharePct}% porsi
+      <div className="bg-white border border-[#DCD7C9] rounded-2xl p-4 shadow-xl text-xs min-w-[265px] max-w-[300px] space-y-3">
+        {/* Colored Top Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-[#DCD7C9] pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
+              style={{ backgroundColor: point.color || '#5A7D6F' }}
+            >
+              <PillarIcon className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0">
+              <span className="font-black text-[#2C3333] text-sm block leading-tight">
+                Pilar {point.pillar}
+              </span>
+              <span className="text-[10px] text-[#7F8D8D] tabular-nums">
+                {point.sharePct}% porsi ekosistem
+              </span>
+            </div>
+          </div>
+
+          <span
+            className={`px-2 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap shrink-0 ${badgeStyles.badge}`}
+          >
+            {point.healthShortLabel}
           </span>
         </div>
 
+        {/* Specific Initiative Counts */}
         <div className="space-y-1.5 tabular-nums">
           <div className="flex items-center justify-between text-[#2C3333]">
-            <span className="text-[#596565]">Jumlah Inisiatif</span>
-            <span className="font-bold">
+            <span className="flex items-center gap-1.5 font-semibold text-[#596565]">
+              <Layers className="w-3.5 h-3.5 text-[#5A7D6F]" />
+              Jumlah Inisiatif
+            </span>
+            <span className="font-black text-[#2C3333]">
               {point.count} / {point.targetCount} program
             </span>
           </div>
-          <div className="flex items-center justify-between text-[#2C3333]">
-            <span className="text-[#596565]">Rata-rata Progres</span>
-            <span className="font-bold text-[#385046]">{point.avgProgress}%</span>
+          <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${initiativeProgressPct}%`,
+                backgroundColor: point.color || '#5A7D6F'
+              }}
+            />
           </div>
+          <div className="flex items-center justify-between text-[11px] text-[#596565]">
+            <span>{point.completed} selesai ({point.completionRate}%)</span>
+            <span>·</span>
+            <span>{point.active} berjalan</span>
+            {point.delayed > 0 && (
+              <>
+                <span>·</span>
+                <span className="text-red-700 font-semibold">{point.delayed} tertunda</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Audit Completion Rate */}
+        <div className="space-y-1.5 pt-2 border-t border-[#DCD7C9]/80 tabular-nums">
           <div className="flex items-center justify-between text-[#2C3333]">
-            <span className="text-[#596565]">Selesai Kaffah</span>
-            <span className="font-bold">
-              {point.completed} ({point.completionRate}%)
+            <span className="flex items-center gap-1.5 font-semibold text-[#596565]">
+              <ClipboardCheck className="w-3.5 h-3.5 text-[#3F4E4F]" />
+              Ketuntasan Audit
+            </span>
+            <span className="font-black text-[#385046]">
+              {point.auditCompletionRate}%
             </span>
           </div>
-          <div className="flex items-center justify-between text-[#2C3333] pt-1 border-t border-[#DCD7C9]/70">
-            <span className="text-[#596565]">Skor Kesehatan Pilar</span>
-            <span className="font-bold text-[#2C3333]">{point.healthScore}/100</span>
+          <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#3F4E4F]"
+              style={{ width: `${point.auditCompletionRate}%` }}
+            />
           </div>
+          <div className="flex items-center justify-between text-[11px] text-[#596565]">
+            <span>
+              {point.auditCompletedCount} / {point.auditTarget} {point.auditMetricLabel}
+            </span>
+            {point.pendingAuditRevisions > 0 && (
+              <span className="text-amber-700 font-semibold">
+                {point.pendingAuditRevisions} revisi
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Footer Summary: Avg Progress & Health Score */}
+        <div className="flex items-center justify-between pt-2 border-t border-[#DCD7C9]/80 text-[11px] tabular-nums">
+          <span className="text-[#596565]">
+            Progres: <strong className="text-[#2C3333]">{point.avgProgress}%</strong>
+          </span>
+          <span className="text-[#596565]">
+            Skor Kesehatan: <strong className="text-[#2C3333]">{point.healthScore}/100</strong>
+          </span>
         </div>
       </div>
     );
@@ -341,7 +455,19 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
 
           <div className="h-[310px] sm:h-[340px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <RadarChart cx="50%" cy="50%" outerRadius="74%" data={radarData}>
+              <RadarChart
+                cx="50%"
+                cy="50%"
+                outerRadius="74%"
+                data={radarData}
+                onMouseMove={(state: any) => {
+                  const activeLabel = state?.activeLabel as Pillar4B | undefined;
+                  if (activeLabel && activeLabel !== focusedPillar) {
+                    setFocusedPillar(activeLabel);
+                  }
+                }}
+                onMouseLeave={() => setFocusedPillar(null)}
+              >
                 <PolarGrid stroke="#DCD7C9" strokeDasharray="3 3" />
                 <PolarAngleAxis
                   dataKey="pillar"
@@ -353,7 +479,11 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
                   tick={{ fill: '#7F8D8D', fontSize: 10 }}
                   axisLine={false}
                 />
-                <Tooltip content={<CustomRadarTooltip />} />
+                <Tooltip
+                  content={<CustomRadarTooltip />}
+                  cursor={{ stroke: '#5A7D6F', strokeWidth: 1.5, strokeDasharray: '3 3' }}
+                  wrapperStyle={{ zIndex: 40, pointerEvents: 'none' }}
+                />
 
                 {radarMode === 'distribution' && (
                   <>
@@ -373,8 +503,8 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
                       strokeWidth={2.5}
                       fill="#5A7D6F"
                       fillOpacity={0.32}
-                      dot={{ r: 4, fill: '#5A7D6F', stroke: '#FAF8F2', strokeWidth: 2 }}
-                      activeDot={{ r: 6, fill: '#2C3333' }}
+                      dot={{ r: 5, fill: '#5A7D6F', stroke: '#FAF8F2', strokeWidth: 2 }}
+                      activeDot={{ r: 7.5, fill: '#2C3333', stroke: '#FFFFFF', strokeWidth: 2.5 }}
                     />
                   </>
                 )}
@@ -388,8 +518,8 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
                       strokeWidth={2.5}
                       fill="#3F4E4F"
                       fillOpacity={0.28}
-                      dot={{ r: 4, fill: '#3F4E4F', stroke: '#FAF8F2', strokeWidth: 2 }}
-                      activeDot={{ r: 6, fill: '#2C3333' }}
+                      dot={{ r: 5, fill: '#3F4E4F', stroke: '#FAF8F2', strokeWidth: 2 }}
+                      activeDot={{ r: 7.5, fill: '#2C3333', stroke: '#FFFFFF', strokeWidth: 2.5 }}
                     />
                     <Radar
                       name="Selesai Kaffah (%)"
@@ -399,7 +529,8 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
                       strokeDasharray="3 3"
                       fill="#A27B5C"
                       fillOpacity={0.18}
-                      dot={{ r: 3.5, fill: '#A27B5C', stroke: '#FAF8F2', strokeWidth: 1.5 }}
+                      dot={{ r: 4, fill: '#A27B5C', stroke: '#FAF8F2', strokeWidth: 1.5 }}
+                      activeDot={{ r: 6.5, fill: '#A27B5C', stroke: '#FFFFFF', strokeWidth: 2 }}
                     />
                   </>
                 )}
@@ -422,8 +553,8 @@ export const PillarPerformanceRadarChart: React.FC<PillarPerformanceRadarChartPr
                       strokeWidth={2.5}
                       fill="#5A7D6F"
                       fillOpacity={0.3}
-                      dot={{ r: 4.5, fill: '#2C3333', stroke: '#FAF8F2', strokeWidth: 2 }}
-                      activeDot={{ r: 6.5, fill: '#5A7D6F' }}
+                      dot={{ r: 5, fill: '#2C3333', stroke: '#FAF8F2', strokeWidth: 2 }}
+                      activeDot={{ r: 7.5, fill: '#5A7D6F', stroke: '#FFFFFF', strokeWidth: 2.5 }}
                     />
                   </>
                 )}
