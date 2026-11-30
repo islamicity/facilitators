@@ -1,0 +1,6 @@
+{
+  "name": "Islamicity Facilitator Hub - ABDICity",
+  "description": "Platform Cerdas Berdaya untuk Rekrutmen, Asesmen, dan Pemberdayaan Islamicity Facilitator Berbasis Pilar 4B (Berdakwah, Bersyariah, Berjamaah, Bermuamalah) secara Kaffah di Ekosistem ABDICity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

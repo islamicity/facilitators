@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --color-natural-bg: #FDFCF8;
+  --color-natural-surface: #FFFFFF;
+  --color-natural-surface-subtle: #F7F5EE;
+  --color-natural-surface-elevated: #EFECE1;
+  --color-natural-border: #DCD7C9;
+  --color-natural-border-subtle: #ECE8DD;
+  --color-natural-text: #2C3333;
+  --color-natural-muted: #596565;
+  --color-natural-subtle: #7F8D8D;
+  
+  --color-sage-50: #F4F7F5;
+  --color-sage-100: #E6ECE8;
+  --color-sage-200: #C9D9D2;
+  --color-sage-300: #A2BCB1;
+  --color-sage-400: #7A9E90;
+  --color-sage-500: #5A7D6F;
+  --color-sage-600: #48665A;
+  --color-sage-700: #385046;
+  --color-sage-800: #293B34;
+  --color-sage-900: #1B2823;
+
+  --color-earth-50: #FAF6F2;
+  --color-earth-100: #F3EAE1;
+  --color-earth-200: #E4D3C2;
+  --color-earth-300: #CCAFA0;
+  --color-earth-400: #B79077;
+  --color-earth-500: #A27B5C;
+  --color-earth-600: #886447;
+  --color-earth-700: #6F4E34;
+  --color-earth-800: #573C26;
+
+  --color-slate-natural: #3F4E4F;
+  --color-slate-natural-dark: #2C3333;
+}
+
+body {
+  background-color: #FDFCF8;
+  color: #2C3333;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  margin: 0;
+  padding: 0;
+}
+
+/* Custom scrollbar for natural tones */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #F4F0E8;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #D5CEBE;
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #B8AF9C;
+}
