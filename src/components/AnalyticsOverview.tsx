@@ -26,7 +26,8 @@ import {
   Check,
   FileText,
   Download,
-  FileSpreadsheet
+  FileSpreadsheet,
+  SlidersHorizontal
 } from 'lucide-react';
 import { 
   CandidateApplication, 
@@ -39,6 +40,7 @@ import {
 } from '../types';
 import { PdfReportModal } from './PdfReportModal';
 import { TopFacilitatorsLeaderboard } from './TopFacilitatorsLeaderboard';
+import { QuarterlyMilestoneChecklist } from './QuarterlyMilestoneChecklist';
 import { InitiativesHistoricalTrendChart } from './InitiativesHistoricalTrendChart';
 import { PillarPerformanceRadarChart } from './PillarPerformanceRadarChart';
 import { PillarHealthWarningSystem } from './PillarHealthWarningSystem';
@@ -49,6 +51,18 @@ import {
   exportOfflineAuditToCSV
 } from '../utils/exportSpreadsheet';
 import { QuickActionsFloatingMenu } from './QuickActionsFloatingMenu';
+import { QuarterlyKpiTargetModal } from './QuarterlyKpiTargetModal';
+import {
+  isQuarterCustomized,
+  loadQuarterlyTargetOverrides,
+  QUARTER_OPTIONS,
+  QuarterId,
+  QuarterlyKpiValues,
+  QuarterlyTargetKey,
+  resolveQuarterTargets,
+  saveQuarterlyTargetOverrides,
+  StoredQuarterlyTargetsMap
+} from '../utils/quarterlyKpiTargets';
 
 interface AnalyticsOverviewProps {
   candidates: CandidateApplication[];
@@ -80,11 +94,68 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
   onSelectFacilitator
 }) => {
   const [selectedPillarKpi, setSelectedPillarKpi] = useState<string>('all');
+  const [selectedQuarter, setSelectedQuarter] = useState<QuarterId>('Q3-2026');
+  const [targetOverridesMap, setTargetOverridesMap] = useState<StoredQuarterlyTargetsMap>(() =>
+    loadQuarterlyTargetOverrides()
+  );
+  const [isTargetModalOpen, setIsTargetModalOpen] = useState<boolean>(false);
+  const [targetModalPillar, setTargetModalPillar] = useState<Pillar4B>('Berdakwah');
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
   const [isCsvDropdownOpen, setIsCsvDropdownOpen] = useState<boolean>(false);
   const [downloadSuccessToast, setDownloadSuccessToast] = useState<string | null>(null);
   const csvDropdownRef = useRef<HTMLDivElement>(null);
   const kpiSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    saveQuarterlyTargetOverrides(targetOverridesMap);
+  }, [targetOverridesMap]);
+
+  const activeTargets = useMemo(
+    () => resolveQuarterTargets(selectedQuarter, targetOverridesMap),
+    [selectedQuarter, targetOverridesMap]
+  );
+
+  const previousQuarterTargets = useMemo(() => {
+    const idx = QUARTER_OPTIONS.findIndex((q) => q.id === selectedQuarter);
+    if (idx <= 0) return undefined;
+    return resolveQuarterTargets(QUARTER_OPTIONS[idx - 1].id, targetOverridesMap);
+  }, [selectedQuarter, targetOverridesMap]);
+
+  const activeQuarterMeta =
+    QUARTER_OPTIONS.find((q) => q.id === selectedQuarter) || QUARTER_OPTIONS[0];
+  const isCurrentQuarterCustomized = isQuarterCustomized(selectedQuarter, targetOverridesMap);
+
+  const handleOpenTargetSetter = (pillar: Pillar4B = 'Berdakwah') => {
+    setTargetModalPillar(pillar);
+    setIsTargetModalOpen(true);
+  };
+
+  const handleSaveQuarterlyTargets = (quarter: QuarterId, values: QuarterlyKpiValues) => {
+    setTargetOverridesMap((prev) => ({
+      ...prev,
+      [quarter]: values
+    }));
+    const meta = QUARTER_OPTIONS.find((q) => q.id === quarter);
+    setDownloadSuccessToast(
+      `Target KPI kuartal ${meta?.label || quarter} berhasil diperbarui dan disimpan.`
+    );
+    setTimeout(() => {
+      setDownloadSuccessToast(null);
+    }, 3500);
+  };
+
+  const handleResetQuarterTargets = (quarter: QuarterId) => {
+    setTargetOverridesMap((prev) => {
+      const next = { ...prev };
+      delete next[quarter];
+      return next;
+    });
+    const meta = QUARTER_OPTIONS.find((q) => q.id === quarter);
+    setDownloadSuccessToast(`Target KPI ${meta?.label || quarter} dikembalikan ke standar awal.`);
+    setTimeout(() => {
+      setDownloadSuccessToast(null);
+    }, 3000);
+  };
 
   const handleAddInitiative = (newInit: FacilitatorInitiative) => {
     if (onAddInitiative) {
@@ -124,7 +195,7 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
   const initMuamalahCount = initiatives.filter(i => i.pillar === 'Bermuamalah').length;
   const totalInitiativesCount = initiatives.length;
 
-  // Evaluate real-time Pillar Health diagnostics (initiatives & audits sufficiency)
+  // Evaluate real-time Pillar Health diagnostics synced with active quarterly targets
   const pillarHealthDiagnostics = useMemo(
     () =>
       evaluatePillarHealth({
@@ -132,9 +203,22 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
         auditList,
         dakwahList,
         masjidList,
-        umkmList
+        umkmList,
+        targetOverrides: {
+          initiativeTargets: {
+            Berdakwah: activeTargets['kpi-dakwah-init'],
+            Bersyariah: activeTargets['kpi-syariah-init'],
+            Berjamaah: activeTargets['kpi-berjamaah-init'],
+            Bermuamalah: activeTargets['kpi-muamalah-init']
+          },
+          auditTargets: {
+            Berdakwah: activeTargets['kpi-dakwah-modul'],
+            Bersyariah: activeTargets['kpi-syariah-audit'],
+            Berjamaah: Math.max(1, Math.min(activeTargets['kpi-berjamaah-masjid'], activeTargets['kpi-berjamaah-digital']))
+          }
+        }
       }),
-    [initiatives, auditList, dakwahList, masjidList, umkmList]
+    [initiatives, auditList, dakwahList, masjidList, umkmList, activeTargets]
   );
 
   const handleFocusPillarKpi = (pillar: Pillar4B) => {
@@ -151,7 +235,36 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
     ? Math.round(initiatives.reduce((acc, curr) => acc + curr.progressPercentage, 0) / totalInitiativesCount)
     : 0;
 
-  // Pillar 4B Targets Definition & Actuals Comparison
+  // Actual values indexed by quarterly KPI key
+  const actualKpiValues: Record<QuarterlyTargetKey, number> = {
+    'kpi-dakwah-init': initDakwahCount,
+    'kpi-dakwah-modul': dakwahList.length || 4,
+    'kpi-dakwah-jamaah': 3850,
+    'kpi-dakwah-khutbah': 9,
+    'kpi-syariah-init': initSyariahCount,
+    'kpi-syariah-audit': auditList.length || 4,
+    'kpi-syariah-certified': certifiedCount || 3,
+    'kpi-syariah-index': 96.4,
+    'kpi-berjamaah-init': initBerjamaahCount,
+    'kpi-berjamaah-masjid': masjidList.length || 4,
+    'kpi-berjamaah-jamaah': totalJamaah || 7650,
+    'kpi-berjamaah-digital': masjidList.length || 4,
+    'kpi-muamalah-init': initMuamalahCount,
+    'kpi-muamalah-umkm': umkmList.length || 5,
+    'kpi-muamalah-omzet': Number(((totalOmzetUmkm / 1000000) || 112.5).toFixed(1)),
+    'kpi-muamalah-qardh': 38.5
+  };
+
+  const calcPct = (actual: number, target: number) =>
+    target > 0 ? Math.min(100, Math.round((actual / target) * 100)) : 0;
+
+  const totalQuarterlyInitiativeTarget =
+    activeTargets['kpi-dakwah-init'] +
+    activeTargets['kpi-syariah-init'] +
+    activeTargets['kpi-berjamaah-init'] +
+    activeTargets['kpi-muamalah-init'];
+
+  // Pillar 4B Targets Definition & Actuals Comparison (Synced to Active Quarter)
   const pillarKpiData: Record<Pillar4B, {
     pillar: Pillar4B;
     tagline: string;
@@ -185,45 +298,51 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       borderClass: 'border-[#5A7D6F]',
       textColor: '#385046',
       badgeBg: 'bg-[#5A7D6F]/15 text-[#385046]',
-      overallScore: 71.4,
+      overallScore: Math.round(
+        (calcPct(actualKpiValues['kpi-dakwah-init'], activeTargets['kpi-dakwah-init']) +
+          calcPct(actualKpiValues['kpi-dakwah-modul'], activeTargets['kpi-dakwah-modul']) +
+          calcPct(actualKpiValues['kpi-dakwah-jamaah'], activeTargets['kpi-dakwah-jamaah']) +
+          calcPct(actualKpiValues['kpi-dakwah-khutbah'], activeTargets['kpi-dakwah-khutbah'])) /
+          4
+      ),
       kpis: [
         {
           id: 'kpi-dakwah-init',
           label: 'Target Inisiatif Lapangan',
           description: 'Program dakwah berbasis kebutuhan umat',
-          currentValue: initDakwahCount,
-          targetValue: 5,
+          currentValue: actualKpiValues['kpi-dakwah-init'],
+          targetValue: activeTargets['kpi-dakwah-init'],
           unit: 'Inisiatif',
-          benchmarkPct: Math.min(100, Math.round((initDakwahCount / 5) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-dakwah-init'], activeTargets['kpi-dakwah-init'])
         },
         {
           id: 'kpi-dakwah-modul',
           label: 'Kurikulum & Materi Tersertifikasi',
           description: 'Modul kajian tematik terbit di platform',
-          currentValue: dakwahList.length || 4,
-          targetValue: 6,
+          currentValue: actualKpiValues['kpi-dakwah-modul'],
+          targetValue: activeTargets['kpi-dakwah-modul'],
           unit: 'Modul',
-          benchmarkPct: Math.min(100, Math.round(((dakwahList.length || 4) / 6) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-dakwah-modul'], activeTargets['kpi-dakwah-modul'])
         },
         {
           id: 'kpi-dakwah-jamaah',
           label: 'Jangkauan Jamaah Binaan Dakwah',
           description: 'Jamaah aktif mengikuti kajian rutin',
-          currentValue: 3850,
-          targetValue: 5000,
+          currentValue: actualKpiValues['kpi-dakwah-jamaah'],
+          targetValue: activeTargets['kpi-dakwah-jamaah'],
           unit: 'Jamaah',
-          displayCurrent: '3.850',
-          displayTarget: '5.000',
-          benchmarkPct: 77
+          displayCurrent: actualKpiValues['kpi-dakwah-jamaah'].toLocaleString('id-ID'),
+          displayTarget: activeTargets['kpi-dakwah-jamaah'].toLocaleString('id-ID'),
+          benchmarkPct: calcPct(actualKpiValues['kpi-dakwah-jamaah'], activeTargets['kpi-dakwah-jamaah'])
         },
         {
           id: 'kpi-dakwah-khutbah',
           label: 'Khutbah & Tabligh Terjadwal',
           description: 'Jadwal khutbah tematik masjid mitra',
-          currentValue: 9,
-          targetValue: 12,
+          currentValue: actualKpiValues['kpi-dakwah-khutbah'],
+          targetValue: activeTargets['kpi-dakwah-khutbah'],
           unit: 'Jadwal',
-          benchmarkPct: 75
+          benchmarkPct: calcPct(actualKpiValues['kpi-dakwah-khutbah'], activeTargets['kpi-dakwah-khutbah'])
         }
       ]
     },
@@ -237,45 +356,51 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       borderClass: 'border-[#3F4E4F]',
       textColor: '#2C3333',
       badgeBg: 'bg-[#3F4E4F]/15 text-[#2C3333]',
-      overallScore: 72.8,
+      overallScore: Math.round(
+        (calcPct(actualKpiValues['kpi-syariah-init'], activeTargets['kpi-syariah-init']) +
+          calcPct(actualKpiValues['kpi-syariah-audit'], activeTargets['kpi-syariah-audit']) +
+          calcPct(actualKpiValues['kpi-syariah-certified'], activeTargets['kpi-syariah-certified']) +
+          calcPct(actualKpiValues['kpi-syariah-index'], activeTargets['kpi-syariah-index'])) /
+          4
+      ),
       kpis: [
         {
           id: 'kpi-syariah-init',
           label: 'Target Inisiatif Kepatuhan Syariah',
           description: 'Standardisasi & supervisi tata kelola',
-          currentValue: initSyariahCount,
-          targetValue: 5,
+          currentValue: actualKpiValues['kpi-syariah-init'],
+          targetValue: activeTargets['kpi-syariah-init'],
           unit: 'Inisiatif',
-          benchmarkPct: Math.min(100, Math.round((initSyariahCount / 5) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-syariah-init'], activeTargets['kpi-syariah-init'])
         },
         {
           id: 'kpi-syariah-audit',
           label: 'Skema Transaksi Terverifikasi DSN',
           description: 'Audit SOP akad murabahah, ijarah & mudharabah',
-          currentValue: auditList.length || 4,
-          targetValue: 6,
+          currentValue: actualKpiValues['kpi-syariah-audit'],
+          targetValue: activeTargets['kpi-syariah-audit'],
           unit: 'Skema Akad',
-          benchmarkPct: Math.min(100, Math.round(((auditList.length || 4) / 6) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-syariah-audit'], activeTargets['kpi-syariah-audit'])
         },
         {
           id: 'kpi-syariah-certified',
           label: 'Fasilitator Lulus Sertifikasi Syariah',
           description: 'Fasilitator siap supervisi lapangan',
-          currentValue: certifiedCount || 3,
-          targetValue: 5,
+          currentValue: actualKpiValues['kpi-syariah-certified'],
+          targetValue: activeTargets['kpi-syariah-certified'],
           unit: 'Fasilitator',
-          benchmarkPct: Math.min(100, Math.round(((certifiedCount || 3) / 5) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-syariah-certified'], activeTargets['kpi-syariah-certified'])
         },
         {
           id: 'kpi-syariah-index',
           label: 'Indeks Kepatuhan Bebas Riba & Gharar',
           description: 'Tingkat kepatuhan audit lapangan',
-          currentValue: 96.4,
-          targetValue: 95.0,
+          currentValue: actualKpiValues['kpi-syariah-index'],
+          targetValue: activeTargets['kpi-syariah-index'],
           unit: '% Kepatuhan',
-          displayCurrent: '96.4%',
-          displayTarget: '95.0%',
-          benchmarkPct: 100
+          displayCurrent: `${actualKpiValues['kpi-syariah-index'].toFixed(1)}%`,
+          displayTarget: `${activeTargets['kpi-syariah-index'].toFixed(1)}%`,
+          benchmarkPct: calcPct(actualKpiValues['kpi-syariah-index'], activeTargets['kpi-syariah-index'])
         }
       ]
     },
@@ -289,45 +414,51 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       borderClass: 'border-[#8F7D6B]',
       textColor: '#5A4E41',
       badgeBg: 'bg-[#8F7D6B]/15 text-[#5A4E41]',
-      overallScore: 68.3,
+      overallScore: Math.round(
+        (calcPct(actualKpiValues['kpi-berjamaah-init'], activeTargets['kpi-berjamaah-init']) +
+          calcPct(actualKpiValues['kpi-berjamaah-masjid'], activeTargets['kpi-berjamaah-masjid']) +
+          calcPct(actualKpiValues['kpi-berjamaah-jamaah'], activeTargets['kpi-berjamaah-jamaah']) +
+          calcPct(actualKpiValues['kpi-berjamaah-digital'], activeTargets['kpi-berjamaah-digital'])) /
+          4
+      ),
       kpis: [
         {
           id: 'kpi-berjamaah-init',
           label: 'Target Inisiatif Berjamaah',
           description: 'Mobilisasi kegiatan & tata kelola DKM',
-          currentValue: initBerjamaahCount,
-          targetValue: 5,
+          currentValue: actualKpiValues['kpi-berjamaah-init'],
+          targetValue: activeTargets['kpi-berjamaah-init'],
           unit: 'Inisiatif',
-          benchmarkPct: Math.min(100, Math.round((initBerjamaahCount / 5) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-berjamaah-init'], activeTargets['kpi-berjamaah-init'])
         },
         {
           id: 'kpi-berjamaah-masjid',
           label: 'Kemitraan Masjid Binaan (Partnership)',
           description: 'Masjid percontohan ekosistem ABDICity',
-          currentValue: masjidList.length || 4,
-          targetValue: 6,
+          currentValue: actualKpiValues['kpi-berjamaah-masjid'],
+          targetValue: activeTargets['kpi-berjamaah-masjid'],
           unit: 'Masjid',
-          benchmarkPct: Math.min(100, Math.round(((masjidList.length || 4) / 6) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-berjamaah-masjid'], activeTargets['kpi-berjamaah-masjid'])
         },
         {
           id: 'kpi-berjamaah-jamaah',
           label: 'Total Jamaah Terintegrasi Platform',
           description: 'Basis data jamaah aktif terhubung DKM',
-          currentValue: totalJamaah || 7650,
-          targetValue: 10000,
+          currentValue: actualKpiValues['kpi-berjamaah-jamaah'],
+          targetValue: activeTargets['kpi-berjamaah-jamaah'],
           unit: 'Jamaah',
-          displayCurrent: `${(totalJamaah || 7650).toLocaleString()}`,
-          displayTarget: '10.000',
-          benchmarkPct: Math.min(100, Math.round(((totalJamaah || 7650) / 10000) * 100))
+          displayCurrent: actualKpiValues['kpi-berjamaah-jamaah'].toLocaleString('id-ID'),
+          displayTarget: activeTargets['kpi-berjamaah-jamaah'].toLocaleString('id-ID'),
+          benchmarkPct: calcPct(actualKpiValues['kpi-berjamaah-jamaah'], activeTargets['kpi-berjamaah-jamaah'])
         },
         {
           id: 'kpi-berjamaah-digital',
           label: 'Digitalisasi Kas & Broadcast Jadwal',
           description: 'Masjid dengan transparansi kas digital',
-          currentValue: masjidList.length || 4,
-          targetValue: 6,
+          currentValue: actualKpiValues['kpi-berjamaah-digital'],
+          targetValue: activeTargets['kpi-berjamaah-digital'],
           unit: 'Masjid Otomasi',
-          benchmarkPct: Math.min(100, Math.round(((masjidList.length || 4) / 6) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-berjamaah-digital'], activeTargets['kpi-berjamaah-digital'])
         }
       ]
     },
@@ -341,47 +472,53 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       borderClass: 'border-[#A27B5C]',
       textColor: '#886447',
       badgeBg: 'bg-[#A27B5C]/15 text-[#886447]',
-      overallScore: 69.8,
+      overallScore: Math.round(
+        (calcPct(actualKpiValues['kpi-muamalah-init'], activeTargets['kpi-muamalah-init']) +
+          calcPct(actualKpiValues['kpi-muamalah-umkm'], activeTargets['kpi-muamalah-umkm']) +
+          calcPct(actualKpiValues['kpi-muamalah-omzet'], activeTargets['kpi-muamalah-omzet']) +
+          calcPct(actualKpiValues['kpi-muamalah-qardh'], activeTargets['kpi-muamalah-qardh'])) /
+          4
+      ),
       kpis: [
         {
           id: 'kpi-muamalah-init',
           label: 'Target Inisiatif Pemberdayaan UMKM',
           description: 'Program inkubasi & digitalisasi usaha',
-          currentValue: initMuamalahCount,
-          targetValue: 5,
+          currentValue: actualKpiValues['kpi-muamalah-init'],
+          targetValue: activeTargets['kpi-muamalah-init'],
           unit: 'Inisiatif',
-          benchmarkPct: Math.min(100, Math.round((initMuamalahCount / 5) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-muamalah-init'], activeTargets['kpi-muamalah-init'])
         },
         {
           id: 'kpi-muamalah-umkm',
           label: 'UMKM Halal Binaan (Partnership)',
           description: 'Usaha mikro jamaah tersertifikasi',
-          currentValue: umkmList.length || 5,
-          targetValue: 8,
+          currentValue: actualKpiValues['kpi-muamalah-umkm'],
+          targetValue: activeTargets['kpi-muamalah-umkm'],
           unit: 'UMKM',
-          benchmarkPct: Math.min(100, Math.round(((umkmList.length || 5) / 8) * 100))
+          benchmarkPct: calcPct(actualKpiValues['kpi-muamalah-umkm'], activeTargets['kpi-muamalah-umkm'])
         },
         {
           id: 'kpi-muamalah-omzet',
           label: 'Target Omzet Agregat UMKM Binaan',
           description: 'Sirkulasi transaksi bulanan jamaah',
-          currentValue: (totalOmzetUmkm / 1000000) || 112.5,
-          targetValue: 150.0,
+          currentValue: actualKpiValues['kpi-muamalah-omzet'],
+          targetValue: activeTargets['kpi-muamalah-omzet'],
           unit: 'Juta/bln',
-          displayCurrent: `Rp ${(totalOmzetUmkm / 1000000).toFixed(1)} Jt`,
-          displayTarget: 'Rp 150.0 Jt',
-          benchmarkPct: Math.min(100, Math.round((((totalOmzetUmkm / 1000000) || 112.5) / 150.0) * 100))
+          displayCurrent: `Rp ${actualKpiValues['kpi-muamalah-omzet'].toFixed(1)} Jt`,
+          displayTarget: `Rp ${activeTargets['kpi-muamalah-omzet'].toFixed(1)} Jt`,
+          benchmarkPct: calcPct(actualKpiValues['kpi-muamalah-omzet'], activeTargets['kpi-muamalah-omzet'])
         },
         {
           id: 'kpi-muamalah-qardh',
           label: 'Penyaluran Qardhul Hasan Bebas Bunga',
           description: 'Permodalan syariah bergulir non-riba',
-          currentValue: 38.5,
-          targetValue: 50.0,
+          currentValue: actualKpiValues['kpi-muamalah-qardh'],
+          targetValue: activeTargets['kpi-muamalah-qardh'],
           unit: 'Juta',
-          displayCurrent: 'Rp 38.5 Jt',
-          displayTarget: 'Rp 50.0 Jt',
-          benchmarkPct: 77
+          displayCurrent: `Rp ${actualKpiValues['kpi-muamalah-qardh'].toFixed(1)} Jt`,
+          displayTarget: `Rp ${activeTargets['kpi-muamalah-qardh'].toFixed(1)} Jt`,
+          benchmarkPct: calcPct(actualKpiValues['kpi-muamalah-qardh'], activeTargets['kpi-muamalah-qardh'])
         }
       ]
     }
@@ -841,15 +978,43 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-[#596565] max-w-3xl">
-              Visualisasi rasio pencapaian target operasional vs angka aktual lapangan untuk setiap pilar <strong>Berdakwah</strong>, <strong>Bersyariah</strong>, <strong>Berjamaah</strong>, dan <strong>Bermuamalah</strong>.
+              Visualisasi rasio pencapaian target kuartalan <strong>{activeQuarterMeta.label}</strong> ({activeQuarterMeta.period}) vs angka aktual lapangan.
+              {isCurrentQuarterCustomized ? ' Target kuartal ini telah disesuaikan secara dinamis.' : ''}
             </p>
           </div>
 
-          {/* Quick Pillar Filter Chips, CSV & PDF Export */}
+          {/* Quarter Switcher, Target Setter, CSV & PDF Export */}
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedQuarter}
+              onChange={(e) => setSelectedQuarter(e.target.value as QuarterId)}
+              aria-label="Pilih kuartal target KPI"
+              className="px-3 py-1.5 rounded-xl bg-[#FAF8F2] border border-[#DCD7C9] text-xs font-bold text-[#2C3333] focus:outline-none focus:border-[#5A7D6F] cursor-pointer shrink-0 tabular-nums"
+            >
+              {QUARTER_OPTIONS.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.label} ({q.period})
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() =>
+                handleOpenTargetSetter(
+                  selectedPillarKpi === 'all' ? 'Berdakwah' : (selectedPillarKpi as Pillar4B)
+                )
+              }
+              className="px-3.5 py-1.5 rounded-xl bg-[#3F4E4F] hover:bg-[#2C3333] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title="Atur target KPI kuartalan untuk setiap pilar 4B"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#DCD7C9]" />
+              <span>Atur Target Kuartalan</span>
+            </button>
+
             <button
               onClick={() => handleDownloadCSV(selectedPillarKpi === 'all' ? 'full' : (selectedPillarKpi as Pillar4B))}
-              className="px-3.5 py-1.5 rounded-xl bg-[#2C3333] hover:bg-[#1E2323] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer shrink-0"
+              className="px-3.5 py-1.5 rounded-xl bg-[#2C3333] hover:bg-[#1E2323] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
               title={`Download CSV ${selectedPillarKpi === 'all' ? 'Lengkap' : `Pilar ${selectedPillarKpi}`}`}
             >
               <Download className="w-3.5 h-3.5 text-[#5A7D6F]" />
@@ -858,7 +1023,7 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
 
             <button
               onClick={() => setIsPdfModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-xl bg-[#5A7D6F] hover:bg-[#48665A] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer shrink-0"
+              className="px-3.5 py-1.5 rounded-xl bg-[#5A7D6F] hover:bg-[#48665A] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer whitespace-nowrap shrink-0"
               title="Generate Laporan PDF Capaian KPI 4 Pilar"
             >
               <FileText className="w-3.5 h-3.5 text-white" />
@@ -920,24 +1085,24 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
           </div>
         </div>
 
-        {/* Global Key Targets Summary Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#FAF8F2] p-4 rounded-2xl border border-[#DCD7C9]">
+        {/* Global Key Targets Summary Strip (Synced with Active Quarter) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#FAF8F2] p-4 rounded-2xl border border-[#DCD7C9] tabular-nums">
           <div className="space-y-1">
             <span className="text-[10px] text-[#7F8D8D] font-bold uppercase tracking-wider block">
-              Total Target Inisiatif 4B
+              Total Target Inisiatif ({activeQuarterMeta.label})
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-lg font-black text-[#2C3333]">{totalInitiativesCount}</span>
-              <span className="text-xs text-[#596565]">/ 20 Program</span>
+              <span className="text-xs text-[#596565]">/ {totalQuarterlyInitiativeTarget} Program</span>
             </div>
             <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
               <div 
-                className="bg-[#5A7D6F] h-full rounded-full" 
-                style={{ width: `${Math.min(100, Math.round((totalInitiativesCount / 20) * 100))}%` }}
+                className="bg-[#5A7D6F] h-full rounded-full transition-all duration-300" 
+                style={{ width: `${calcPct(totalInitiativesCount, totalQuarterlyInitiativeTarget)}%` }}
               ></div>
             </div>
             <span className="text-[10px] font-bold text-[#5A7D6F]">
-              {Math.min(100, Math.round((totalInitiativesCount / 20) * 100))}% Target Tahunan
+              {calcPct(totalInitiativesCount, totalQuarterlyInitiativeTarget)}% Target Kuartalan
             </span>
           </div>
 
@@ -947,16 +1112,16 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-lg font-black text-[#2C3333]">{masjidList.length}</span>
-              <span className="text-xs text-[#596565]">/ 6 Masjid</span>
+              <span className="text-xs text-[#596565]">/ {activeTargets['kpi-berjamaah-masjid']} Masjid</span>
             </div>
             <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
               <div 
-                className="bg-[#8F7D6B] h-full rounded-full" 
-                style={{ width: `${Math.min(100, Math.round((masjidList.length / 6) * 100))}%` }}
+                className="bg-[#8F7D6B] h-full rounded-full transition-all duration-300" 
+                style={{ width: `${calcPct(masjidList.length, activeTargets['kpi-berjamaah-masjid'])}%` }}
               ></div>
             </div>
             <span className="text-[10px] font-bold text-[#8F7D6B]">
-              {Math.min(100, Math.round((masjidList.length / 6) * 100))}% Target Kemitraan
+              {calcPct(masjidList.length, activeTargets['kpi-berjamaah-masjid'])}% Target Kemitraan
             </span>
           </div>
 
@@ -966,16 +1131,16 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-lg font-black text-[#2C3333]">{umkmList.length}</span>
-              <span className="text-xs text-[#596565]">/ 8 UMKM</span>
+              <span className="text-xs text-[#596565]">/ {activeTargets['kpi-muamalah-umkm']} UMKM</span>
             </div>
             <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
               <div 
-                className="bg-[#A27B5C] h-full rounded-full" 
-                style={{ width: `${Math.min(100, Math.round((umkmList.length / 8) * 100))}%` }}
+                className="bg-[#A27B5C] h-full rounded-full transition-all duration-300" 
+                style={{ width: `${calcPct(umkmList.length, activeTargets['kpi-muamalah-umkm'])}%` }}
               ></div>
             </div>
             <span className="text-[10px] font-bold text-[#A27B5C]">
-              {Math.min(100, Math.round((umkmList.length / 8) * 100))}% Target Inkubasi
+              {calcPct(umkmList.length, activeTargets['kpi-muamalah-umkm'])}% Target Inkubasi
             </span>
           </div>
 
@@ -985,16 +1150,16 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
             </span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-lg font-black text-[#2C3333]">{certifiedCount}</span>
-              <span className="text-xs text-[#596565]">/ 5 Fasilitator</span>
+              <span className="text-xs text-[#596565]">/ {activeTargets['kpi-syariah-certified']} Fasilitator</span>
             </div>
             <div className="w-full bg-[#EFECE1] h-1.5 rounded-full overflow-hidden">
               <div 
-                className="bg-[#3F4E4F] h-full rounded-full" 
-                style={{ width: `${Math.min(100, Math.round((certifiedCount / 5) * 100))}%` }}
+                className="bg-[#3F4E4F] h-full rounded-full transition-all duration-300" 
+                style={{ width: `${calcPct(certifiedCount, activeTargets['kpi-syariah-certified'])}%` }}
               ></div>
             </div>
             <span className="text-[10px] font-bold text-[#3F4E4F]">
-              {Math.min(100, Math.round((certifiedCount / 5) * 100))}% Siap Penempatan
+              {calcPct(certifiedCount, activeTargets['kpi-syariah-certified'])}% Siap Penempatan
             </span>
           </div>
         </div>
@@ -1052,14 +1217,25 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        onClick={() => onNavigate(`pillar-${pillarKey.toLowerCase()}`)}
-                        className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#EFECE1] border border-[#DCD7C9] text-[11px] font-bold text-[#2C3333] flex items-center gap-1 transition-all cursor-pointer shrink-0"
-                        title={`Buka Command Center ${pillarKey}`}
-                      >
-                        <span>Kelola</span>
-                        <ChevronRight className="w-3 h-3 text-[#5A7D6F]" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenTargetSetter(pillarKey)}
+                          className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#EFECE1] border border-[#DCD7C9] text-[11px] font-bold text-[#2C3333] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          title={`Atur target kuartalan ${activeQuarterMeta.label} untuk Pilar ${pillarKey}`}
+                        >
+                          <SlidersHorizontal className="w-3 h-3 text-[#5A7D6F]" />
+                          <span>Atur Target</span>
+                        </button>
+                        <button
+                          onClick={() => onNavigate(`pillar-${pillarKey.toLowerCase()}`)}
+                          className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#EFECE1] border border-[#DCD7C9] text-[11px] font-bold text-[#2C3333] flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                          title={`Buka Command Center ${pillarKey}`}
+                        >
+                          <span>Kelola</span>
+                          <ChevronRight className="w-3 h-3 text-[#5A7D6F]" />
+                        </button>
+                      </div>
                     </div>
 
                     <p className="text-[11px] text-[#7F8D8D] leading-relaxed">
@@ -1151,11 +1327,22 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
       </div>
 
       {/* ========================================================================= */}
+      {/* QUARTERLY MILESTONE CHECKLIST (PER 4B PILLAR) */}
+      {/* ========================================================================= */}
+      <QuarterlyMilestoneChecklist
+        selectedQuarter={selectedQuarter}
+        onSelectQuarter={setSelectedQuarter}
+        initiatives={initiatives}
+        onNavigateToInitiatives={() => onNavigate('initiatives-dashboard')}
+      />
+
+      {/* ========================================================================= */}
       {/* TOP FACILITATORS LEADERBOARD (MONTHLY & ALL-TIME 4B IMPACT RANKINGS) */}
       {/* ========================================================================= */}
       <TopFacilitatorsLeaderboard
         candidates={candidates}
         initiatives={initiatives}
+        auditList={auditList}
         masjidList={masjidList}
         umkmList={umkmList}
         onSelectFacilitator={(candidateId) => {
@@ -1330,6 +1517,20 @@ export const AnalyticsOverview: React.FC<AnalyticsOverviewProps> = ({
         onAddAudit={handleAddAudit}
         onNavigate={onNavigate}
         onSelectFacilitator={onSelectFacilitator}
+      />
+
+      {/* Quarterly KPI Target Setter Drawer */}
+      <QuarterlyKpiTargetModal
+        isOpen={isTargetModalOpen}
+        onClose={() => setIsTargetModalOpen(false)}
+        selectedQuarter={selectedQuarter}
+        onSelectQuarter={setSelectedQuarter}
+        initialPillar={targetModalPillar}
+        currentTargets={activeTargets}
+        previousQuarterTargets={previousQuarterTargets}
+        actualValues={actualKpiValues}
+        onSaveTargets={handleSaveQuarterlyTargets}
+        onResetQuarter={handleResetQuarterTargets}
       />
     </div>
   );

@@ -20,19 +20,24 @@ import {
   ChevronUp,
   ExternalLink,
   Flame,
-  Star
+  Star,
+  Download,
+  Check
 } from 'lucide-react';
 import {
   CandidateApplication,
   FacilitatorInitiative,
   Pillar4B,
   MasjidPartner,
-  UmkmBinaan
+  UmkmBinaan,
+  ShariaAuditItem
 } from '../types';
+import { exportFacilitatorsLeaderboardToCSV } from '../utils/exportSpreadsheet';
 
 interface TopFacilitatorsLeaderboardProps {
   candidates: CandidateApplication[];
   initiatives: FacilitatorInitiative[];
+  auditList?: ShariaAuditItem[];
   masjidList?: MasjidPartner[];
   umkmList?: UmkmBinaan[];
   onSelectFacilitator?: (candidateId: string) => void;
@@ -44,19 +49,33 @@ export type TimeframeMode = 'monthly' | 'all_time';
 interface FacilitatorRankData {
   candidate: CandidateApplication;
   rank: number;
+  activeInitiativesCount: number;
   completedInitiativesCount: number;
   totalInitiativesCount: number;
+  completedAuditsCount: number;
+  totalAuditsCount: number;
+  auditCompletionRate: number;
+  avgAuditScore: number;
   overallImpactScore: number;
   pillarScores: Record<Pillar4B, number>;
   completionRate: number;
   topAchievement: string;
   beneficiaryReach: string;
   monthlyBadges: string[];
+  matchedAudits: ShariaAuditItem[];
 }
+
+type LeaderboardSortKey =
+  | 'combined'
+  | 'audit_completion'
+  | 'active_initiatives'
+  | 'completed'
+  | 'impact';
 
 export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProps> = ({
   candidates,
   initiatives,
+  auditList = [],
   masjidList = [],
   umkmList = [],
   onSelectFacilitator,
@@ -65,15 +84,21 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
   const [timeframe, setTimeframe] = useState<TimeframeMode>('monthly');
   const [selectedPillarFilter, setSelectedPillarFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [sortBy, setSortBy] = useState<'impact' | 'completed' | 'completion_rate'>('impact');
+  const [sortBy, setSortBy] = useState<LeaderboardSortKey>('combined');
   const [expandedFacilitatorId, setExpandedFacilitatorId] = useState<string | null>(null);
+  const [exportSuccess, setExportSuccess] = useState<boolean>(false);
 
-  // Compute calculated rankings based on timeframe & real initiatives data
+  // Compute calculated rankings based on audit completion, active community initiatives & 4B impact
   const leaderboardData = useMemo(() => {
     const list: FacilitatorRankData[] = candidates.map(candidate => {
+      const normalizedFullName = candidate.fullName.toLowerCase();
+      const firstToken = normalizedFullName.split(/[\s,]+/)[0] || '';
+
       // Find candidate initiatives
       const candInits = initiatives.filter(
-        i => i.facilitatorId === candidate.id || i.facilitatorName.toLowerCase().includes(candidate.fullName.toLowerCase().split(' ')[0])
+        i =>
+          i.facilitatorId === candidate.id ||
+          (firstToken.length > 2 && i.facilitatorName.toLowerCase().includes(firstToken))
       );
 
       // In monthly mode, filter initiatives active or updated in current month (August 2026)
@@ -84,8 +109,37 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
           })
         : candInits;
 
+      // Match Sharia audits verified by this facilitator
+      const candAudits = auditList.filter(a => {
+        const verifier = (a.verifierFacilitator || '').toLowerCase();
+        if (!verifier) return false;
+        return verifier === normalizedFullName || (firstToken.length > 2 && verifier.includes(firstToken));
+      });
+
+      const relevantAudits = timeframe === 'monthly'
+        ? candAudits.filter(a => !a.date || a.date.includes('2026-08') || a.date.includes('Agu'))
+        : candAudits;
+
+      const completedAuditsCount = relevantAudits.filter(
+        a => a.complianceStatus === 'Lolos Kaffah'
+      ).length;
+      const totalAuditsCount = relevantAudits.length;
+      const auditCompletionRate =
+        totalAuditsCount > 0 ? Math.round((completedAuditsCount / totalAuditsCount) * 100) : 0;
+      const avgAuditScore =
+        totalAuditsCount > 0
+          ? Math.round(
+              relevantAudits.reduce((acc, a) => acc + (a.complianceScore || 0), 0) /
+                totalAuditsCount
+            )
+          : 0;
+
       const completedInits = relevantInits.filter(i => i.status === 'Selesai Kaffah');
+      const activeInits = relevantInits.filter(
+        i => i.status === 'Sedang Berjalan' || i.status === 'Menunggu Verifikasi'
+      );
       const completedCount = completedInits.length;
+      const activeCount = activeInits.length;
       const totalCount = relevantInits.length;
       const completionRate = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
 
@@ -102,7 +156,6 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
         if (isDominant) pScore += 16;
         else if (isPreferred) pScore += 10;
 
-        // Add bonus for completed & progress in this pillar
         pillarInits.forEach(init => {
           if (init.status === 'Selesai Kaffah') pScore += 6;
           else pScore += Math.round((init.progressPercentage || 0) * 0.04);
@@ -118,16 +171,20 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
         Bermuamalah: calculatePillarScore('Bermuamalah')
       };
 
-      // Calculate overall composite impact score
       const avgPillar = Math.round(
         (pillarScores.Berdakwah + pillarScores.Bersyariah + pillarScores.Berjamaah + pillarScores.Bermuamalah) / 4
       );
       
-      const completionBonus = completedCount * 2;
-      const timeframeFactor = timeframe === 'monthly' ? 1.0 : 1.02;
+      // Composite score incorporating audit completion, active community initiatives, and 4B execution
+      const auditComponent =
+        totalAuditsCount > 0
+          ? auditCompletionRate * 0.25 + (avgAuditScore * 0.1)
+          : 0;
+      const activeInitComponent = Math.min(25, activeCount * 8 + completedCount * 6);
+      const baseComponent = (baseFit * 0.2 + avgPillar * 0.2);
       const overallImpactScore = Math.min(
         99,
-        Math.round(((baseFit * 0.45) + (avgPillar * 0.45) + completionBonus) * timeframeFactor)
+        Math.round(baseComponent + auditComponent + activeInitComponent)
       );
 
       // Top achievement summary
@@ -147,11 +204,14 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
 
       // Badges
       const monthlyBadges: string[] = [];
-      if (completedCount >= 3) monthlyBadges.push('🔥 Triple Kaffah Finisher');
-      else if (completedCount >= 1) monthlyBadges.push('✅ Selesai Tepat Waktu');
-      
-      if (overallImpactScore >= 95) monthlyBadges.push('🌟 Master Impact Coach');
-      else if (overallImpactScore >= 90) monthlyBadges.push('⚡ Top Eksekutor 4B');
+      if (totalAuditsCount > 0 && auditCompletionRate === 100) {
+        monthlyBadges.push('100% Audit Lolos Kaffah');
+      } else if (totalAuditsCount > 0) {
+        monthlyBadges.push(`${completedAuditsCount}/${totalAuditsCount} Audit Tuntas`);
+      }
+      if (activeCount >= 2) monthlyBadges.push(`${activeCount} Inisiatif Aktif`);
+      if (completedCount >= 3) monthlyBadges.push('Triple Kaffah Finisher');
+      else if (completedCount >= 1) monthlyBadges.push('Selesai Tepat Waktu');
 
       if (candidate.dominantPillar) {
         monthlyBadges.push(`Spesialis ${candidate.dominantPillar}`);
@@ -160,43 +220,64 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
       return {
         candidate,
         rank: 0,
+        activeInitiativesCount: activeCount,
         completedInitiativesCount: completedCount,
         totalInitiativesCount: totalCount,
+        completedAuditsCount,
+        totalAuditsCount,
+        auditCompletionRate,
+        avgAuditScore,
         overallImpactScore,
         pillarScores,
         completionRate,
         topAchievement,
         beneficiaryReach,
-        monthlyBadges
+        monthlyBadges,
+        matchedAudits: relevantAudits
       };
     });
 
     // Sort according to selection
     list.sort((a, b) => {
-      if (sortBy === 'impact') {
-        if (b.overallImpactScore !== a.overallImpactScore) {
-          return b.overallImpactScore - a.overallImpactScore;
+      if (sortBy === 'audit_completion') {
+        if (b.auditCompletionRate !== a.auditCompletionRate) {
+          return b.auditCompletionRate - a.auditCompletionRate;
         }
-        return b.completedInitiativesCount - a.completedInitiativesCount;
-      } else if (sortBy === 'completed') {
+        if (b.totalAuditsCount !== a.totalAuditsCount) {
+          return b.totalAuditsCount - a.totalAuditsCount;
+        }
+        return b.activeInitiativesCount - a.activeInitiativesCount;
+      }
+      if (sortBy === 'active_initiatives') {
+        if (b.activeInitiativesCount !== a.activeInitiativesCount) {
+          return b.activeInitiativesCount - a.activeInitiativesCount;
+        }
+        if (b.totalInitiativesCount !== a.totalInitiativesCount) {
+          return b.totalInitiativesCount - a.totalInitiativesCount;
+        }
+        return b.auditCompletionRate - a.auditCompletionRate;
+      }
+      if (sortBy === 'completed') {
         if (b.completedInitiativesCount !== a.completedInitiativesCount) {
           return b.completedInitiativesCount - a.completedInitiativesCount;
         }
-        return b.overallImpactScore - a.overallImpactScore;
-      } else {
-        if (b.completionRate !== a.completionRate) {
-          return b.completionRate - a.completionRate;
-        }
+        return b.auditCompletionRate - a.auditCompletionRate;
+      }
+      // 'combined' and 'impact' both rank by composite audit + active initiatives + impact score
+      if (b.overallImpactScore !== a.overallImpactScore) {
         return b.overallImpactScore - a.overallImpactScore;
       }
+      if (b.auditCompletionRate !== a.auditCompletionRate) {
+        return b.auditCompletionRate - a.auditCompletionRate;
+      }
+      return b.activeInitiativesCount - a.activeInitiativesCount;
     });
 
-    // Assign rank numbers
     return list.map((item, idx) => ({
       ...item,
       rank: idx + 1
     }));
-  }, [candidates, initiatives, timeframe, sortBy]);
+  }, [candidates, initiatives, auditList, timeframe, sortBy]);
 
   // Filter by search query and pillar
   const filteredLeaderboard = useMemo(() => {
@@ -220,13 +301,80 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
 
   // Summary Metrics
   const topPerformer = leaderboardData[0];
-  const totalCompletedPeriod = leaderboardData.reduce((acc, curr) => acc + curr.completedInitiativesCount, 0);
+  const totalActivePeriod = leaderboardData.reduce((acc, curr) => acc + curr.activeInitiativesCount, 0);
+  const totalCompletedAuditsPeriod = leaderboardData.reduce((acc, curr) => acc + curr.completedAuditsCount, 0);
+  const totalAuditsPeriod = leaderboardData.reduce((acc, curr) => acc + curr.totalAuditsCount, 0);
+  const overallAuditRate =
+    totalAuditsPeriod > 0 ? Math.round((totalCompletedAuditsPeriod / totalAuditsPeriod) * 100) : 0;
   const avgImpactScore = leaderboardData.length > 0
     ? Math.round(leaderboardData.reduce((acc, curr) => acc + curr.overallImpactScore, 0) / leaderboardData.length)
     : 0;
-  const avgCompletionRate = leaderboardData.length > 0
-    ? Math.round(leaderboardData.reduce((acc, curr) => acc + curr.completionRate, 0) / leaderboardData.length)
-    : 0;
+
+  const handleExportCSV = () => {
+    if (filteredLeaderboard.length === 0) return;
+
+    const sortLabels: Record<LeaderboardSortKey, string> = {
+      combined: 'Audit & Inisiatif Aktif (Gabungan)',
+      audit_completion: 'Penyelesaian Audit Tertinggi %',
+      active_initiatives: 'Inisiatif Komunitas Aktif Terbanyak',
+      completed: 'Inisiatif Selesai Terbanyak',
+      impact: 'Skor Dampak 4B'
+    };
+
+    const exportedCompletedAudits = filteredLeaderboard.reduce((acc, curr) => acc + curr.completedAuditsCount, 0);
+    const exportedTotalAudits = filteredLeaderboard.reduce((acc, curr) => acc + curr.totalAuditsCount, 0);
+    const exportedAuditRate =
+      exportedTotalAudits > 0 ? Math.round((exportedCompletedAudits / exportedTotalAudits) * 100) : 0;
+    const exportedActiveInitiatives = filteredLeaderboard.reduce(
+      (acc, curr) => acc + curr.activeInitiativesCount,
+      0
+    );
+    const exportedAvgScore = Math.round(
+      filteredLeaderboard.reduce((acc, curr) => acc + curr.overallImpactScore, 0) / filteredLeaderboard.length
+    );
+
+    exportFacilitatorsLeaderboardToCSV({
+      timeframeLabel: timeframe === 'monthly' ? 'Bulanan (Agustus 2026)' : 'Sepanjang Waktu (All-Time)',
+      timeframeSlug: timeframe === 'monthly' ? 'Bulanan_Agu2026' : 'AllTime',
+      pillarFilterLabel: selectedPillarFilter === 'all' ? 'Semua 4 Pilar' : selectedPillarFilter,
+      sortLabel: sortLabels[sortBy],
+      searchQuery,
+      rows: filteredLeaderboard.map(item => ({
+        rank: item.rank,
+        id: item.candidate.id,
+        fullName: item.candidate.fullName,
+        status: item.candidate.status,
+        dominantPillar: item.candidate.dominantPillar || 'Berdakwah',
+        region: item.candidate.assignedRegion || `${item.candidate.district}, ${item.candidate.city}`,
+        targetMasjid: item.candidate.targetMasjid || '-',
+        overallImpactScore: item.overallImpactScore,
+        completedAuditsCount: item.completedAuditsCount,
+        totalAuditsCount: item.totalAuditsCount,
+        auditCompletionRate: item.auditCompletionRate,
+        avgAuditScore: item.avgAuditScore,
+        activeInitiativesCount: item.activeInitiativesCount,
+        completedInitiativesCount: item.completedInitiativesCount,
+        totalInitiativesCount: item.totalInitiativesCount,
+        completionRate: item.completionRate,
+        pillarScores: item.pillarScores,
+        topAchievement: item.topAchievement,
+        beneficiaryReach: item.beneficiaryReach,
+        monthlyBadges: item.monthlyBadges
+      })),
+      summary: {
+        topPerformerName: filteredLeaderboard[0]?.candidate.fullName || '-',
+        topPerformerScore: filteredLeaderboard[0]?.overallImpactScore || 0,
+        totalActiveInitiatives: exportedActiveInitiatives,
+        completedAudits: exportedCompletedAudits,
+        totalAudits: exportedTotalAudits,
+        overallAuditRate: exportedAuditRate,
+        avgCombinedScore: exportedAvgScore
+      }
+    });
+
+    setExportSuccess(true);
+    window.setTimeout(() => setExportSuccess(false), 2500);
+  };
 
   const getRankBadge = (rank: number) => {
     if (rank === 1) {
@@ -290,12 +438,12 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
               Papan Peringkat Fasilitator Kaffah Terbaik
             </h2>
             <p className="text-xs text-[#596565] max-w-2xl">
-              Peringkat fasilitator dievaluasi berdasarkan jumlah inisiatif selesai kaffah, konsistensi verifikasi syariah, serta capaian skor dampak 4 pilar di masjid dan UMKM binaan.
+              Peringkat fasilitator dievaluasi berdasarkan <strong>penyelesaian audit syariah</strong> dan <strong>inisiatif komunitas aktif</strong>, beserta konsistensi capaian 4 pilar di masjid dan UMKM binaan.
             </p>
           </div>
 
-          {/* Timeframe Toggle Switch */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Timeframe Toggle Switch & Export CSV */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <div className="bg-white p-1 rounded-2xl border border-[#DCD7C9] shadow-2xs flex items-center">
               <button
                 onClick={() => setTimeframe('monthly')}
@@ -321,6 +469,32 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
                 <span>Sepanjang Waktu (All-Time)</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              disabled={filteredLeaderboard.length === 0}
+              title="Ekspor papan peringkat fasilitator saat ini ke file CSV"
+              className={`px-3.5 py-2 rounded-2xl text-xs font-bold border transition-all flex items-center gap-1.5 shadow-2xs ${
+                filteredLeaderboard.length === 0
+                  ? 'bg-[#FAF8F2] border-[#DCD7C9] text-[#9AA5A5] cursor-not-allowed'
+                  : exportSuccess
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 cursor-pointer'
+                  : 'bg-white border-[#DCD7C9] text-[#2C3333] hover:border-[#5A7D6F] hover:text-[#385046] hover:bg-[#FAF8F2] cursor-pointer'
+              }`}
+            >
+              {exportSuccess ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>CSV Diunduh</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5 text-[#5A7D6F]" />
+                  <span>Ekspor CSV</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
 
@@ -342,36 +516,36 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
             </p>
           </div>
 
-          {/* Inisiatif Selesai */}
-          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1">
-            <span className="text-[11px] font-semibold text-[#596565] block">Inisiatif Selesai Kaffah</span>
+          {/* Active Community Initiatives */}
+          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1 tabular-nums">
+            <span className="text-[11px] font-semibold text-[#596565] block">Inisiatif Komunitas Aktif</span>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-base font-black text-[#2C3333]">{totalCompletedPeriod}</span>
-              <span className="text-[10px] text-[#5A7D6F] font-bold">Inisiatif Tuntas</span>
+              <span className="text-base font-black text-[#2C3333]">{totalActivePeriod}</span>
+              <span className="text-[10px] text-[#5A7D6F] font-bold">Sedang Berjalan</span>
             </div>
             <p className="text-[10px] text-[#596565]">
-              {timeframe === 'monthly' ? 'Bulan Agustus 2026' : 'Total Kumulatif'}
+              {timeframe === 'monthly' ? 'Bulan Agustus 2026' : 'Total Aktif'}
             </p>
           </div>
 
-          {/* Rerata Skor Dampak */}
-          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1">
-            <span className="text-[11px] font-semibold text-[#596565] block">Rerata Skor Dampak 4B</span>
+          {/* Audit Completion Rate */}
+          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1 tabular-nums">
+            <span className="text-[11px] font-semibold text-[#596565] block">Penyelesaian Audit Syariah</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-base font-black text-[#3F4E4F]">{overallAuditRate}%</span>
+              <span className="text-[10px] text-[#596565]">{totalCompletedAuditsPeriod}/{totalAuditsPeriod} Lolos</span>
+            </div>
+            <p className="text-[10px] text-[#596565]">Audit Akad DSN-MUI</p>
+          </div>
+
+          {/* Rerata Skor Peringkat */}
+          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1 tabular-nums">
+            <span className="text-[11px] font-semibold text-[#596565] block">Rerata Skor Gabungan</span>
             <div className="flex items-baseline gap-1.5">
               <span className="text-base font-black text-[#5A7D6F]">{avgImpactScore}</span>
               <span className="text-[10px] text-[#596565]">/ 100</span>
             </div>
-            <p className="text-[10px] text-emerald-700 font-medium">Standar Kaffah Terpenuhi</p>
-          </div>
-
-          {/* Success Completion Rate */}
-          <div className="bg-white/90 backdrop-blur-xs p-3 rounded-xl border border-[#DCD7C9] shadow-2xs space-y-1">
-            <span className="text-[11px] font-semibold text-[#596565] block">Tingkat Penyelesaian</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-base font-black text-[#3F4E4F]">{avgCompletionRate}%</span>
-              <span className="text-[10px] text-[#596565]">Eksekusi Sukses</span>
-            </div>
-            <p className="text-[10px] text-[#596565]">Dari target milestone</p>
+            <p className="text-[10px] text-emerald-700 font-medium">Audit + Inisiatif Aktif</p>
           </div>
         </div>
       </div>
@@ -415,12 +589,13 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
           <span className="text-xs font-semibold text-[#596565]">Urutkan:</span>
           <select
             value={sortBy}
-            onChange={e => setSortBy(e.target.value as any)}
+            onChange={e => setSortBy(e.target.value as LeaderboardSortKey)}
             className="px-2.5 py-1.5 text-xs font-bold rounded-xl border border-[#DCD7C9] bg-[#FAF8F2] text-[#2C3333] focus:outline-hidden focus:ring-1 focus:ring-[#5A7D6F] cursor-pointer"
           >
-            <option value="impact">Skor Dampak Tertinggi</option>
+            <option value="combined">Audit & Inisiatif Aktif (Gabungan)</option>
+            <option value="audit_completion">Penyelesaian Audit Tertinggi %</option>
+            <option value="active_initiatives">Inisiatif Komunitas Aktif Terbanyak</option>
             <option value="completed">Inisiatif Selesai Terbanyak</option>
-            <option value="completion_rate">Tingkat Penyelesaian %</option>
           </select>
         </div>
       </div>
@@ -494,24 +669,51 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
                     </div>
                   </div>
 
-                  {/* Middle: Initiatives Progress & 4-Pillar Score Mini Meters */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#DCD7C9]/60 lg:border-l lg:border-[#DCD7C9]/60 lg:pl-5">
-                    {/* Inisiatif Selesai */}
+                  {/* Middle: Audit Completion, Active Community Initiatives & Overall Score */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-[#DCD7C9]/60 lg:border-l lg:border-[#DCD7C9]/60 lg:pl-5 tabular-nums">
+                    {/* Audit Completion */}
                     <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-[#596565]">Inisiatif Selesai</span>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#596565]">Audit Syariah</span>
                         <span className="font-bold text-[#2C3333]">
-                          {item.completedInitiativesCount} / {item.totalInitiativesCount}
+                          {item.completedAuditsCount}/{item.totalAuditsCount}
                         </span>
                       </div>
-                      <div className="w-28 sm:w-32 bg-[#FAF8F2] h-2 rounded-full overflow-hidden border border-[#DCD7C9]">
+                      <div className="w-24 sm:w-28 bg-[#FAF8F2] h-2 rounded-full overflow-hidden border border-[#DCD7C9]">
                         <div
-                          className="bg-[#5A7D6F] h-full rounded-full transition-all"
-                          style={{ width: `${Math.min(100, item.completionRate)}%` }}
+                          className="bg-[#3F4E4F] h-full rounded-full transition-all"
+                          style={{ width: `${item.totalAuditsCount > 0 ? item.auditCompletionRate : 0}%` }}
                         />
                       </div>
-                      <span className="text-[10px] text-[#5A7D6F] font-bold block">
-                        {item.completionRate}% Tuntas
+                      <span className="text-[10px] text-[#3F4E4F] font-bold block">
+                        {item.totalAuditsCount > 0
+                          ? `${item.auditCompletionRate}% Lolos`
+                          : 'Belum Ada Audit'}
+                      </span>
+                    </div>
+
+                    {/* Active Community Initiatives */}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#596565]">Inisiatif Aktif</span>
+                        <span className="font-bold text-[#5A7D6F]">
+                          {item.activeInitiativesCount}
+                        </span>
+                      </div>
+                      <div className="w-24 sm:w-28 bg-[#FAF8F2] h-2 rounded-full overflow-hidden border border-[#DCD7C9]">
+                        <div
+                          className="bg-[#5A7D6F] h-full rounded-full transition-all"
+                          style={{
+                            width: `${
+                              item.totalInitiativesCount > 0
+                                ? Math.min(100, Math.round((item.activeInitiativesCount / item.totalInitiativesCount) * 100))
+                                : 0
+                            }%`
+                          }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-[#596565] font-semibold block">
+                        {item.completedInitiativesCount} selesai · {item.totalInitiativesCount} total
                       </span>
                     </div>
 
@@ -534,9 +736,9 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
                       </div>
                     </div>
 
-                    {/* Overall Impact Score */}
-                    <div className="col-span-2 sm:col-span-1 flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-center">
-                      <span className="text-[10px] font-semibold text-[#596565]">Skor Dampak 4B</span>
+                    {/* Overall Composite Score */}
+                    <div className="flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-center">
+                      <span className="text-[10px] font-semibold text-[#596565]">Skor Gabungan</span>
                       <div className="flex items-baseline gap-1">
                         <span className="text-xl font-black text-[#5A7D6F]">{item.overallImpactScore}</span>
                         <span className="text-[10px] font-bold text-[#596565]">/100</span>
@@ -599,6 +801,41 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
                       </div>
                     </div>
 
+                    {/* List of Recent Audits Verified */}
+                    {item.matchedAudits.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <span className="text-[11px] font-bold text-[#2C3333] block">
+                          Audit Syariah Terverifikasi ({item.matchedAudits.length}):
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {item.matchedAudits.map(audit => (
+                            <div
+                              key={audit.id}
+                              className="p-2.5 rounded-xl bg-white border border-[#DCD7C9] flex items-start justify-between gap-2"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <span className="text-[10px] font-semibold text-[#3F4E4F] block">
+                                  Akad {audit.akadType} · Skor {audit.complianceScore}%
+                                </span>
+                                <h4 className="font-bold text-[#2C3333] text-[11px] line-clamp-1">
+                                  {audit.businessOrEventName}
+                                </h4>
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold shrink-0 ${
+                                  audit.complianceStatus === 'Lolos Kaffah'
+                                    ? 'text-[#385046]'
+                                    : 'text-[#886447]'
+                                }`}
+                              >
+                                {audit.complianceStatus}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {/* List of Recent Initiatives */}
                     <div className="space-y-1.5 pt-1">
                       <span className="text-[11px] font-bold text-[#2C3333] block">
@@ -615,7 +852,7 @@ export const TopFacilitatorsLeaderboard: React.FC<TopFacilitatorsLeaderboardProp
                                 {init.pillar}
                               </span>
                               <h4 className="font-bold text-[#2C3333] text-[11px] line-clamp-1">{init.title}</h4>
-                              <p className="text-[10px] text-[#596565]">🎯 {init.targetEntity}</p>
+                              <p className="text-[10px] text-[#596565]">{init.targetEntity}</p>
                             </div>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[9px] font-bold shrink-0 ${

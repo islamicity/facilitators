@@ -11,7 +11,8 @@ import {
   Briefcase,
   BarChart3,
   CalendarDays,
-  FileText
+  FileText,
+  Globe2
 } from 'lucide-react';
 
 interface HeaderProps {
@@ -21,6 +22,7 @@ interface HeaderProps {
   masjidCount: number;
   umkmCount: number;
   onOpenPdfReport?: () => void;
+  onOpenAssistant?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,7 +31,8 @@ export const Header: React.FC<HeaderProps> = ({
   candidateCount,
   masjidCount,
   umkmCount,
-  onOpenPdfReport
+  onOpenPdfReport,
+  onOpenAssistant
 }) => {
   return (
     <header className="bg-[#FDFCF8] text-[#2C3333] border-b border-[#DCD7C9] sticky top-0 z-30 shadow-xs">
@@ -93,10 +96,22 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Action CTAs */}
           <div className="flex items-center space-x-2.5 overflow-x-auto pb-1 md:pb-0">
+            {onOpenAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAssistant}
+                className="px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer bg-[#5A7D6F] hover:bg-[#48665A] text-white"
+                title="Buka Virtual Assistant Islamicity Facilitator Hub"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#E8DFD3]" />
+                <span>Asisten Hub</span>
+              </button>
+            )}
+
             {onOpenPdfReport && (
               <button
                 onClick={onOpenPdfReport}
-                className="px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer bg-[#3F4E4F] hover:bg-[#2C3333] text-white shadow-xs"
+                className="px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer bg-[#3F4E4F] hover:bg-[#2C3333] text-white shadow-xs"
                 title="Buka Generator Laporan Resmi PDF 4B Stakeholder"
               >
                 <FileText className="w-3.5 h-3.5 text-[#DCD7C9]" />
@@ -106,7 +121,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <button
               onClick={() => setActiveTab('initiatives-dashboard')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'initiatives-dashboard'
                   ? 'bg-[#5A7D6F] text-white shadow-xs'
                   : 'bg-[#F7F5EE] text-[#2C3333] hover:bg-[#ECE8DD] border border-[#DCD7C9]'
@@ -114,6 +129,18 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <BarChart3 className="w-3.5 h-3.5" />
               Dasbor Inisiatif
+            </button>
+
+            <button
+              onClick={() => setActiveTab('sdgs-impact')}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'sdgs-impact'
+                  ? 'bg-[#5A7D6F] text-white shadow-xs'
+                  : 'bg-[#F7F5EE] text-[#2C3333] hover:bg-[#ECE8DD] border border-[#DCD7C9]'
+              }`}
+            >
+              <Globe2 className="w-3.5 h-3.5" />
+              SDGs
             </button>
 
             <button

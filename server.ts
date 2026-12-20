@@ -454,6 +454,235 @@ KEMBALIKAN DALAM FORMAT JSON MURNI TANPA MARKDOWN BACKTICKS:
   });
 
 
+  // Virtual Assistant Islamicity Facilitator Hub (Gemini Interactions API)
+  app.post("/api/ai/virtual-assistant", async (req, res) => {
+    try {
+      const { question, messages, hubContext } = req.body ?? {};
+
+      if (typeof question !== "string" || !question.trim()) {
+        return res.status(400).json({
+          error: "Pertanyaan tidak boleh kosong.",
+        });
+      }
+
+      const trimmedQuestion = question.trim().slice(0, 2000);
+      const ai = getGeminiClient();
+
+      if (!ai) {
+        return res.status(503).json({
+          error:
+            "Kunci API belum dikonfigurasi pada server. Tambahkan GEMINI_API_KEY di Settings > Secrets untuk mengaktifkan Virtual Assistant.",
+        });
+      }
+
+      const safeMessages = Array.isArray(messages)
+        ? messages
+            .slice(-8)
+            .filter(
+              (m: any) =>
+                m &&
+                (m.role === "user" || m.role === "assistant") &&
+                typeof m.content === "string" &&
+                m.content.trim().length > 0
+            )
+            .map((m: any) => ({
+              role: m.role === "assistant" ? "Asisten" : "Pengguna",
+              content: m.content.trim().slice(0, 1200),
+            }))
+        : [];
+
+      const safeContext =
+        hubContext && typeof hubContext === "object" ? hubContext : {};
+
+      const historyText =
+        safeMessages.length > 0
+          ? safeMessages
+              .map((m) => `${m.role}: ${m.content}`)
+              .join("\n")
+          : "Belum ada riwayat percakapan sebelumnya.";
+
+      const validRoutes = [
+        "overview (Ringkasan Ekosistem)",
+        "initiatives-dashboard (Dasbor Inisiatif 4B)",
+        "initiatives-calendar (Jadwal & Kalender 4B)",
+        "facilitator-detail (Detail & Inisiatif Fasilitator)",
+        "recruitment (Pendaftaran Fasilitator)",
+        "assessment (Asesmen Cerdas 4B)",
+        "pipeline (Pipeline Rekrutmen)",
+        "pillar-berdakwah (Pilar Berdakwah - Konten Kaffah)",
+        "pillar-bersyariah (Pilar Bersyariah - Verifikasi & Akad)",
+        "pillar-berjamaah (Pilar Berjamaah - Mobilisasi Masjid)",
+        "pillar-bermuamalah (Pilar Bermuamalah - Sentra UMKM)",
+        "step-edukasi (Langkah 1: Edukasi Berkelanjutan)",
+        "step-integrasi (Langkah 2: Integrasi Ekosistem Lokal)",
+        "step-otomasi (Langkah 3: Otomasi Alur Digital)",
+        "step-feedback (Langkah 4: Aspirasi & Umpan Balik)",
+        "ai-advisor (Halaman Konsultasi Mendalam)",
+        "analytics (Analitik & Dampak 4B)",
+        "sdgs-impact (Kontribusi SDGs & Dampak Umat)",
+        "certification (E-Sertifikat Kredensial)",
+      ];
+
+      const systemInstruction = `Anda adalah Virtual Assistant resmi untuk "Islamicity Facilitator Hub - Ekosistem ABDICity".
+Bahasa utama: Bahasa Indonesia yang ramah, ringkas, profesional, santun (boleh menggunakan salam islami singkat bila relevan), dan berorientasi pada aksi lapangan.
+
+Tugas Anda:
+1. Membantu fasilitator, pengelola program, dan pengurus DKM memahami data aktual di hub (jumlah fasilitator, inisiatif 4B, masjid binaan, UMKM halal, hasil audit syariah, status kesehatan pilar Kritis/Peringatan/Sehat, aspirasi jamaah, dan workflow digital).
+2. Memberikan saran strategis praktis berbasis 4 Pilar Kaffah: Berdakwah, Bersyariah, Berjamaah, Bermuamalah.
+3. Membantu menyusun draf komunikasi lapangan (mis. pesan WhatsApp koordinasi DKM, pengingat milestone fasilitator, ringkasan laporan audit).
+4. Memandu pengguna membuka modul yang tepat di dalam aplikasi melalui suggestedActions.
+
+Aturan penting:
+- Gunakan angka dan fakta dari KONTEKS HUB AKTUAL yang diberikan. Jangan mengarang angka, nama masjid, atau nama fasilitator yang tidak ada di konteks.
+- Jika pengguna menanyakan detail yang tidak tersedia dalam ringkasan konteks, sampaikan keterbatasannya secara jujur dan arahkan ke halaman terkait.
+- Jangan menyebut nama model AI internal atau istilah teknis server/API.
+- Jaga jawaban tetap padat, mudah dipindai (maksimal 3-5 poin atau 2-3 paragraf singkat). Gunakan baris baru untuk poin bernomor atau tanda hubung, tanpa tabel markdown rumit.
+- Untuk suggestedActions, gunakan maksimal 3 aksi yang paling relevan.
+  - actionType "navigate": target HARUS salah satu ID halaman valid berikut: ${validRoutes.join(", ")} (isi field target hanya dengan ID-nya, misalnya "pillar-bersyariah").
+  - actionType "open-pdf": target isi "pdf-report" untuk membuka Generator Laporan Resmi PDF.
+  - actionType "prompt": target isi pertanyaan lanjutan singkat dalam Bahasa Indonesia.
+- Untuk followUpPrompts, berikan 2-3 pertanyaan lanjutan singkat dan spesifik berdasarkan konteks hub.`;
+
+      const promptInput = `KONTEKS HUB AKTUAL (JSON):
+${JSON.stringify(safeContext)}
+
+RIWAYAT PERCAKAPAN TERAKHIR:
+${historyText}
+
+PERTANYAAN PENGGUNA SAAT INI:
+${trimmedQuestion}`;
+
+      const interaction = await ai.interactions.create({
+        model: "gemini-helium",
+        system_instruction: systemInstruction,
+        input: promptInput,
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              reply: {
+                type: "string",
+                description:
+                  "Jawaban utama dalam Bahasa Indonesia yang jelas, akurat terhadap data konteks hub, dan langsung aplikatif.",
+              },
+              relatedPillar: {
+                type: "string",
+                enum: [
+                  "Berdakwah",
+                  "Bersyariah",
+                  "Berjamaah",
+                  "Bermuamalah",
+                  "Umum",
+                ],
+              },
+              suggestedActions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    actionType: {
+                      type: "string",
+                      enum: ["navigate", "open-pdf", "prompt"],
+                    },
+                    target: { type: "string" },
+                  },
+                  required: ["label", "actionType", "target"],
+                },
+              },
+              followUpPrompts: {
+                type: "array",
+                items: { type: "string" },
+              },
+            },
+            required: ["reply", "relatedPillar", "suggestedActions", "followUpPrompts"],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text || "{}";
+      let parsed: any;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = {
+          reply: rawText,
+          relatedPillar: "Umum",
+          suggestedActions: [],
+          followUpPrompts: [],
+        };
+      }
+
+      const allowedRouteIds = new Set([
+        "overview",
+        "initiatives-dashboard",
+        "initiatives-calendar",
+        "facilitator-detail",
+        "recruitment",
+        "assessment",
+        "pipeline",
+        "pillar-berdakwah",
+        "pillar-bersyariah",
+        "pillar-berjamaah",
+        "pillar-bermuamalah",
+        "step-edukasi",
+        "step-integrasi",
+        "step-otomasi",
+        "step-feedback",
+        "ai-advisor",
+        "analytics",
+        "sdgs-impact",
+        "certification",
+      ]);
+
+      const sanitizedActions = Array.isArray(parsed.suggestedActions)
+        ? parsed.suggestedActions
+            .slice(0, 3)
+            .filter(
+              (a: any) =>
+                a &&
+                typeof a.label === "string" &&
+                typeof a.target === "string" &&
+                (a.actionType === "open-pdf" ||
+                  a.actionType === "prompt" ||
+                  (a.actionType === "navigate" && allowedRouteIds.has(a.target)))
+            )
+        : [];
+
+      const sanitizedFollowUps = Array.isArray(parsed.followUpPrompts)
+        ? parsed.followUpPrompts
+            .filter((p: any) => typeof p === "string" && p.trim().length > 0)
+            .slice(0, 3)
+        : [];
+
+      return res.json({
+        reply:
+          typeof parsed.reply === "string" && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : "Maaf, saya belum dapat menyusun jawaban saat ini. Silakan coba ulangi pertanyaan Anda.",
+        relatedPillar: parsed.relatedPillar || "Umum",
+        suggestedActions: sanitizedActions,
+        followUpPrompts: sanitizedFollowUps,
+      });
+    } catch (error: any) {
+      console.error("Virtual Assistant Error:", error);
+      const status =
+        typeof error?.status === "number" && error.status >= 400 && error.status < 600
+          ? error.status
+          : 500;
+      const message =
+        status === 429
+          ? "Batas permintaan sementara tercapai. Mohon tunggu beberapa saat lalu coba lagi."
+          : status === 401 || status === 403
+          ? "Autentikasi layanan asisten gagal. Periksa kembali GEMINI_API_KEY di Settings > Secrets."
+          : "Gagal memproses permintaan Virtual Assistant. Silakan coba lagi.";
+      return res.status(status).json({ error: message });
+    }
+  });
+
   // Vite middleware setup
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

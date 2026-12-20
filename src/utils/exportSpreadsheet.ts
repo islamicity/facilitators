@@ -518,3 +518,160 @@ export function exportOfflineAuditToCSV(
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export interface FacilitatorLeaderboardCsvRow {
+  rank: number;
+  id: string;
+  fullName: string;
+  status: string;
+  dominantPillar: string;
+  region: string;
+  targetMasjid: string;
+  overallImpactScore: number;
+  completedAuditsCount: number;
+  totalAuditsCount: number;
+  auditCompletionRate: number;
+  avgAuditScore: number;
+  activeInitiativesCount: number;
+  completedInitiativesCount: number;
+  totalInitiativesCount: number;
+  completionRate: number;
+  pillarScores: Record<Pillar4B, number>;
+  topAchievement: string;
+  beneficiaryReach: string;
+  monthlyBadges: string[];
+}
+
+export interface FacilitatorLeaderboardCsvExportOptions {
+  timeframeLabel: string;
+  timeframeSlug: string;
+  pillarFilterLabel: string;
+  sortLabel: string;
+  searchQuery?: string;
+  rows: FacilitatorLeaderboardCsvRow[];
+  summary: {
+    topPerformerName: string;
+    topPerformerScore: number;
+    totalActiveInitiatives: number;
+    completedAudits: number;
+    totalAudits: number;
+    overallAuditRate: number;
+    avgCombinedScore: number;
+  };
+}
+
+/**
+ * Exports the top-performing facilitators leaderboard directly into a formatted CSV report
+ * including report metadata, summary highlights, and per-facilitator audit & initiative rankings.
+ */
+export function exportFacilitatorsLeaderboardToCSV(
+  options: FacilitatorLeaderboardCsvExportOptions,
+  customFileName?: string
+) {
+  const { timeframeLabel, timeframeSlug, pillarFilterLabel, sortLabel, searchQuery, rows, summary } = options;
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('id-ID', { year: 'numeric', month: 'long', day: 'numeric' });
+  const timeStr = now.toLocaleTimeString('id-ID');
+  const dateStamp = now.toISOString().slice(0, 10);
+
+  const lines: string[] = [];
+  const addRow = (...cells: (string | number | boolean | null | undefined)[]) => {
+    lines.push(cells.map(escapeCSVField).join(','));
+  };
+  const addBlank = () => lines.push('');
+
+  // Metadata Header
+  addRow('LAPORAN PAPAN PERINGKAT FASILITATOR KAFFAH TERBAIK (ISLAMICITY HUB)');
+  addRow('Platform', 'Islamicity Facilitator Command & Analytics Engine');
+  addRow('Periode Evaluasi', timeframeLabel);
+  addRow('Filter Pilar 4B', pillarFilterLabel);
+  addRow('Urutan Peringkat', sortLabel);
+  addRow('Kata Kunci Pencarian', searchQuery?.trim() ? searchQuery.trim() : 'Semua Fasilitator');
+  addRow('Total Fasilitator Diekspor', rows.length);
+  addRow('Tanggal Ekspor', dateStr);
+  addRow('Waktu Ekspor', timeStr);
+  addBlank();
+
+  // Summary Metrics
+  addRow('=== RINGKASAN PERFORMA PAPAN PERINGKAT ===');
+  addRow('Metrik', 'Nilai', 'Keterangan');
+  addRow('#1 Top Performer', summary.topPerformerName || '-', `Skor Gabungan: ${summary.topPerformerScore}/100`);
+  addRow('Total Inisiatif Komunitas Aktif', summary.totalActiveInitiatives, `Periode: ${timeframeLabel}`);
+  addRow(
+    'Penyelesaian Audit Syariah',
+    `${summary.overallAuditRate}%`,
+    `${summary.completedAudits} dari ${summary.totalAudits} Audit Lolos Kaffah`
+  );
+  addRow('Rerata Skor Gabungan', `${summary.avgCombinedScore}/100`, 'Gabungan audit syariah, inisiatif aktif & pilar 4B');
+  addBlank();
+
+  // Main Ranking Table
+  addRow('=== DAFTAR PERINGKAT FASILITATOR TERBAIK ===');
+  addRow(
+    'Peringkat',
+    'ID Fasilitator',
+    'Nama Fasilitator',
+    'Status',
+    'Pilar Dominan',
+    'Wilayah / Kota',
+    'Masjid Binaan',
+    'Skor Gabungan (/100)',
+    'Audit Lolos Kaffah',
+    'Total Audit',
+    'Penyelesaian Audit (%)',
+    'Rerata Skor Audit (%)',
+    'Inisiatif Aktif',
+    'Inisiatif Selesai',
+    'Total Inisiatif',
+    'Penyelesaian Inisiatif (%)',
+    'Skor Berdakwah',
+    'Skor Bersyariah',
+    'Skor Berjamaah',
+    'Skor Bermuamalah',
+    'Capaian Utama / Best Practice',
+    'Jangkauan Penerima Manfaat',
+    'Lencana Performa'
+  );
+
+  rows.forEach(item => {
+    addRow(
+      item.rank,
+      item.id,
+      item.fullName,
+      item.status,
+      item.dominantPillar,
+      item.region,
+      item.targetMasjid,
+      item.overallImpactScore,
+      item.completedAuditsCount,
+      item.totalAuditsCount,
+      `${item.auditCompletionRate}%`,
+      `${item.avgAuditScore}%`,
+      item.activeInitiativesCount,
+      item.completedInitiativesCount,
+      item.totalInitiativesCount,
+      `${item.completionRate}%`,
+      item.pillarScores.Berdakwah,
+      item.pillarScores.Bersyariah,
+      item.pillarScores.Berjamaah,
+      item.pillarScores.Bermuamalah,
+      item.topAchievement,
+      item.beneficiaryReach,
+      item.monthlyBadges.join(' | ')
+    );
+  });
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const fileName = customFileName || `Papan_Peringkat_Fasilitator_${timeframeSlug}_${dateStamp}.csv`;
+
+  link.setAttribute('href', url);
+  link.setAttribute('download', fileName);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+

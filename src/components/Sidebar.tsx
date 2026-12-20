@@ -29,7 +29,8 @@ import {
   Minimize2,
   SlidersHorizontal,
   X,
-  Pin
+  Pin,
+  Globe2
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -258,6 +259,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: TrendingUp,
           badge: undefined,
           description: 'Grafik komparasi target vs realisasi dampak sosial-ekonomi umat'
+        },
+        {
+          id: 'sdgs-impact',
+          label: 'Kontribusi SDGs',
+          icon: Globe2,
+          badge: '10 Goals',
+          description: 'Pemetaan kontribusi inisiatif 4B & Maqashid Syariah terhadap SDGs PBB'
         },
         {
           id: 'certification',

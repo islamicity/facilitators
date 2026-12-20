@@ -11,6 +11,8 @@ import { FacilitatorDetailView } from './components/FacilitatorDetailView';
 import { InitiativesPillarDashboard } from './components/InitiativesPillarDashboard';
 import { InitiativesCalendarView } from './components/InitiativesCalendarView';
 import { PdfReportModal } from './components/PdfReportModal';
+import { VirtualAssistantHub } from './components/VirtualAssistantHub';
+import { SdgsImpactHub } from './components/SdgsImpactHub';
 import { 
   CandidateApplication, 
   Pillar4B, 
@@ -42,6 +44,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<string>('overview');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isGlobalPdfModalOpen, setIsGlobalPdfModalOpen] = useState<boolean>(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState<boolean>(false);
 
   // Primary State Data
   const [candidates, setCandidates] = useState<CandidateApplication[]>(INITIAL_CANDIDATES);
@@ -93,6 +96,8 @@ export default function App() {
         activeTab={
           currentView === 'initiatives-dashboard'
             ? 'initiatives-dashboard'
+            : currentView === 'sdgs-impact'
+            ? 'sdgs-impact'
             : currentView === 'initiatives-calendar'
             ? 'initiatives-calendar'
             : currentView === 'facilitator-detail'
@@ -109,6 +114,7 @@ export default function App() {
         }
         setActiveTab={tab => {
           if (tab === 'initiatives-dashboard') setCurrentView('initiatives-dashboard');
+          else if (tab === 'sdgs-impact') setCurrentView('sdgs-impact');
           else if (tab === 'initiatives-calendar') setCurrentView('initiatives-calendar');
           else if (tab === 'facilitator-detail') setCurrentView('facilitator-detail');
           else if (tab === 'recruitment') setCurrentView('recruitment');
@@ -121,6 +127,7 @@ export default function App() {
         masjidCount={masjidList.length}
         umkmCount={umkmList.length}
         onOpenPdfReport={() => setIsGlobalPdfModalOpen(true)}
+        onOpenAssistant={() => setIsAssistantOpen(true)}
       />
 
       {/* Main Layout Container with Sidebar */}
@@ -259,7 +266,22 @@ export default function App() {
           )}
 
 
-          {/* 6. Certification View */}
+          {/* 6. SDGs Impact Hub */}
+          {currentView === 'sdgs-impact' && (
+            <SdgsImpactHub
+              initiatives={initiatives}
+              masjidList={masjidList}
+              umkmList={umkmList}
+              auditList={auditList}
+              onNavigate={setCurrentView}
+              onSelectFacilitator={(facId) => {
+                setSelectedCandidateId(facId);
+                setCurrentView('facilitator-detail');
+              }}
+            />
+          )}
+
+          {/* 7. Certification View */}
           {currentView === 'certification' && (
             <CertificationView
               candidates={candidates}
@@ -281,6 +303,25 @@ export default function App() {
         auditList={auditList}
         dakwahList={dakwahList}
         initiatives={initiatives}
+      />
+
+      {/* Global Virtual Assistant Slide-over */}
+      <VirtualAssistantHub
+        isOpen={isAssistantOpen}
+        onOpen={() => setIsAssistantOpen(true)}
+        onClose={() => setIsAssistantOpen(false)}
+        currentView={currentView}
+        candidates={candidates}
+        initiatives={initiatives}
+        masjidList={masjidList}
+        umkmList={umkmList}
+        auditList={auditList}
+        dakwahList={dakwahList}
+        partnerships={partnerships}
+        workflows={workflows}
+        feedbacks={feedbacks}
+        onNavigate={setCurrentView}
+        onOpenPdfReport={() => setIsGlobalPdfModalOpen(true)}
       />
     </div>
   );

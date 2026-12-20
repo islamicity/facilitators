@@ -29,12 +29,18 @@ export interface PillarHealthDiagnostic {
   recommendedAction: string;
 }
 
+interface PillarHealthTargetOverrides {
+  initiativeTargets?: Partial<Record<Pillar4B, number>>;
+  auditTargets?: Partial<Record<Pillar4B, number>>;
+}
+
 interface EvaluatePillarHealthInput {
   initiatives: FacilitatorInitiative[];
   auditList: ShariaAuditItem[];
   dakwahList: DakwahItem[];
   masjidList: MasjidPartner[];
   umkmList: UmkmBinaan[];
+  targetOverrides?: PillarHealthTargetOverrides;
 }
 
 export const evaluatePillarHealth = ({
@@ -42,7 +48,8 @@ export const evaluatePillarHealth = ({
   auditList = [],
   dakwahList = [],
   masjidList = [],
-  umkmList = []
+  umkmList = [],
+  targetOverrides
 }: EvaluatePillarHealthInput): PillarHealthDiagnostic[] => {
   const countByPillar = (pillar: Pillar4B) =>
     initiatives.filter((item) => item.pillar === pillar).length;
@@ -80,9 +87,9 @@ export const evaluatePillarHealth = ({
     {
       pillar: 'Berdakwah',
       route: 'pillar-berdakwah',
-      initiativeTarget: 5,
+      initiativeTarget: targetOverrides?.initiativeTargets?.Berdakwah ?? 5,
       auditCount: dakwahList.length,
-      auditTarget: 6,
+      auditTarget: targetOverrides?.auditTargets?.Berdakwah ?? 6,
       auditMetricLabel: 'Materi Kurasi Kaffah',
       pendingRevisions: 0,
       extraShortageNotes: [],
@@ -91,9 +98,9 @@ export const evaluatePillarHealth = ({
     {
       pillar: 'Bersyariah',
       route: 'pillar-bersyariah',
-      initiativeTarget: 5,
+      initiativeTarget: targetOverrides?.initiativeTargets?.Bersyariah ?? 5,
       auditCount: totalAudits,
-      auditTarget: 6,
+      auditTarget: targetOverrides?.auditTargets?.Bersyariah ?? 6,
       auditMetricLabel: 'Audit Akad DSN-MUI',
       pendingRevisions: revisionAudits,
       extraShortageNotes: [],
@@ -102,9 +109,9 @@ export const evaluatePillarHealth = ({
     {
       pillar: 'Berjamaah',
       route: 'pillar-berjamaah',
-      initiativeTarget: 5,
+      initiativeTarget: targetOverrides?.initiativeTargets?.Berjamaah ?? 5,
       auditCount: masjidList.length,
-      auditTarget: 4,
+      auditTarget: targetOverrides?.auditTargets?.Berjamaah ?? 4,
       auditMetricLabel: 'Masjid Mitra Terverifikasi',
       pendingRevisions: koperasiEventAudits > 0
         ? auditList.filter(
@@ -119,9 +126,9 @@ export const evaluatePillarHealth = ({
     {
       pillar: 'Bermuamalah',
       route: 'pillar-bermuamalah',
-      initiativeTarget: 5,
+      initiativeTarget: targetOverrides?.initiativeTargets?.Bermuamalah ?? 5,
       auditCount: umkmRelatedAudits,
-      auditTarget: 4,
+      auditTarget: targetOverrides?.auditTargets?.Bermuamalah ?? 4,
       auditMetricLabel: 'Audit UMKM & Permodalan',
       pendingRevisions: auditList.filter(
         (a) =>
